@@ -39,7 +39,7 @@ test('Solo: privat, Pause hält an, Partie endet', () => withApp(async port => {
   a.send({ k: 'config', config: { bots: 3, wins: 1, diff: 'leicht' } }); a.send({ k: 'start' });
   await a.wait(m => m.k === 's' && m.ph === 'play');
   a.send({ k: 'pause', on: true }); await a.wait(m => m.k === 'pause' && m.on);
-  await new Promise(r => setTimeout(r, 100)); const n = a.log.length; await new Promise(r => setTimeout(r, 300)); assert.equal(a.log.length, n);
+  await new Promise(r => setTimeout(r, 100)); const states = () => a.log.filter(m => m.k === 's').length, n = states(); await new Promise(r => setTimeout(r, 300)); assert.equal(states(), n);
   a.send({ k: 'pause', on: false }); await a.wait(m => m.k === 's' && m.ph === 'count' && m.cd <= 2); await new Promise(r => setTimeout(r, 200)); await a.wait(m => m.k === 's' && m.ph === 'play' && m === a.log.at(-1)); a.send({ k: 'bomb' });
   await a.wait(m => m.k === 'result', 50000);
   a.ws.close(); b.ws.close();
@@ -52,4 +52,27 @@ test('Fünfte Person schaut zu, kaputte Nachrichten schaden nicht', () => withAp
   for (const p of ['/../package.json', '/%2e%2e/package.json', '/%2e%2e%2fpackage.json']) assert.notEqual((await fetch(`http://localhost:${port}${p}`)).status, 200);
   const info = await (await fetch(`http://localhost:${port}/api/info`)).json(); assert.ok(Array.isArray(info.urls));
   all.forEach(c => c.ws.close());
+}));
+test('Kaputte Nachrichten in der laufenden Runde beenden den Server nicht', () => withApp(async (port, app) => {
+  const a = await connect(port);
+  a.send({ k: 'join', name: { toString: 1 } }); await a.wait(m => m.k === 'lobby'); a.send({ k: 'start' }); await a.wait(m => m.k === 's' && m.ph === 'play');
+  const later = async (f, n = a.log.length) => { await a.wait(m => a.log.lastIndexOf(m) >= n && f(m)); };
+  a.send({ k: 'dir', d: { toString: 1 } }); a.send({ k: 'halt' }); await later(m => m.k === 'hb');
+  // Auch ein unerwarteter Fehler in der Verarbeitung trifft nur diese eine Nachricht.
+  const room = app.rooms.get('zusammen'), handle = room.handle, error = console.error, seen = [];
+  console.error = (...x) => seen.push(x); room.handle = () => { throw Error('Testfehler'); };
+  try { a.send({ k: 'bomb' }); const end = Date.now() + 2000; while (!seen.length && Date.now() < end) await new Promise(r => setTimeout(r, 10)); } finally { console.error = error; room.handle = handle; }
+  assert.equal(seen.length, 1); assert.ok(seen[0].includes('bomb'));
+  a.send({ k: 'pause', on: true }); await later(m => m.k === 'pause' && m.on); a.ws.close();
+}));
+test('Gleiches Token in zwei Tabs: nur der neuere spielt, auch vor dem Beitritt', () => withApp(async (port, app) => {
+  const a = await connect(port), closed = new Promise(r => { a.ws.on('close', r); setTimeout(r, 3000, 'noch offen'); }), b = await connect(port, a.token);
+  assert.equal(b.id, a.id); if (a.ws.readyState === 1) a.send({ k: 'join', name: 'Alt' });
+  assert.equal(await closed, 4000);
+  b.send({ k: 'join', name: 'Neu' }); await b.wait(m => m.k === 'lobby');
+  assert.deepEqual([...app.rooms.get('zusammen').members.values()].map(m => m.name), ['Neu']);
+  assert.equal(b.ws.readyState, 1); b.ws.close();
+}));
+test('Lebenszeichen kommt auch in der Lobby', () => withApp(async port => {
+  const a = await connect(port); await a.wait(m => m.k === 'hb', 3000); a.ws.close();
 }));

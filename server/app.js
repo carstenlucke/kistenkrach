@@ -37,6 +37,9 @@ export function createApp({ roundTime } = {}) {
     try { end(200, TYPES[path.extname(full)] || 'application/octet-stream', await readFile(full)); } catch { end(404, 'text/plain; charset=utf-8', 'Nicht gefunden'); }
   });
 
+  const tokens = new Map();
+  const current = new Map(); // Client-ID -> einzige gültige Verbindung
+
   const wss = new WebSocketServer({ server, maxPayload: 2048 });
   wss.on('connection', ws => {
     const client = { id: null, ws, room: null };
@@ -46,6 +49,10 @@ export function createApp({ roundTime } = {}) {
     ws.on('message', data => {
       let msg; try { msg = JSON.parse(data); } catch { return; }
       if (!msg || typeof msg !== 'object') return;
+      // Ein Fehler in einer einzelnen Nachricht darf nicht das Spiel aller beenden.
+      try { receive(msg); } catch (e) { console.error('Fehler bei Nachricht', typeof msg.k === 'string' ? msg.k : '?', e); }
+    });
+    const receive = msg => {
       if (msg.k === 'hello') {
         if (client.id) return;
         // Das Token bleibt geheim auf dem Gerät; andere sehen nur die öffentliche ID.
@@ -54,12 +61,15 @@ export function createApp({ roundTime } = {}) {
         client.id = old?.id ?? randomBytes(6).toString('hex');
         tokens.set(token, { id: client.id, seen: Date.now() });
         ws.send(JSON.stringify({ k: 'welcome', id: client.id, token }));
+        const before = current.get(client.id);
+        current.set(client.id, ws);
+        before?.close(4000, 'ersetzt');
         const room = [...rooms.values()].find(r => r.members.has(client.id));
-        if (room) { room.members.get(client.id).ws?.close(4000, 'ersetzt'); client.room = room; room.resume(client); }
+        if (room) { client.room = room; room.resume(client); }
         else ws.send(JSON.stringify({ k: 'home' }));
         return;
       }
-      if (!client.id) return;
+      if (!client.id || current.get(client.id) !== ws) return; // nach dem Ersetzen können noch alte Nachrichten eintreffen
       if (msg.k === 'join') {
         client.room?.leave(client.id);
         const id = msg.solo ? 'solo-' + client.id : 'zusammen';
@@ -68,10 +78,12 @@ export function createApp({ roundTime } = {}) {
         client.room.join(client, msg);
       } else if (msg.k === 'leave') { client.room?.leave(client.id); client.room = null; ws.send(JSON.stringify({ k: 'home' })); }
       else client.room?.handle(client.id, msg);
+    };
+    ws.on('close', () => {
+      if (current.get(client.id) === ws) current.delete(client.id);
+      if (client.room?.members.get(client.id)?.ws === ws) client.room.lost(client.id);
     });
-    ws.on('close', () => { if (client.room?.members.get(client.id)?.ws === ws) client.room.lost(client.id); });
   });
-  const tokens = new Map();
 
   let last = performance.now(), acc = 0;
   const loop = setInterval(() => {
@@ -86,6 +98,8 @@ export function createApp({ roundTime } = {}) {
     for (const ws of wss.clients) { if (!ws.alive) { ws.terminate(); continue; } ws.alive = false; ws.ping(); }
     for (const [t, v] of tokens) if (Date.now() - v.seen > 864e5) tokens.delete(t);
   }, 5000);
+  // Lebenszeichen für die Handys: bleibt es aus, verbinden sie sich neu.
+  const pulse = setInterval(() => { for (const ws of wss.clients) if (ws.readyState === 1) ws.send('{"k":"hb"}'); }, 2000);
 
   return {
     rooms,
@@ -98,6 +112,6 @@ export function createApp({ roundTime } = {}) {
       wss.on('error', () => {});
       attempt(want);
     }),
-    close: () => { clearInterval(loop); clearInterval(beat); for (const c of wss.clients) c.terminate(); return new Promise(r => server.close(r)); },
+    close: () => { clearInterval(loop); clearInterval(beat); clearInterval(pulse); for (const c of wss.clients) c.terminate(); return new Promise(r => server.close(r)); },
   };
 }

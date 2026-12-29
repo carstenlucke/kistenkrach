@@ -61,6 +61,7 @@ export class Game {
 
   player(id) { return this.players.find(p => p.id === id); }
   tileOf(p) { return [Math.round(p.x), Math.round(p.y)]; }
+  standsOn(p, [x, y]) { const [px, py] = this.tileOf(p); return px === x && py === y; }
   bombAt(x, y) { return this.bombs.find(b => b.x === x && b.y === y); }
   solid(x, y) { return !inside(x, y) || this.grid[idx(x, y)] !== '.'; }
   open(x, y) { return !this.solid(x, y) && !this.bombAt(x, y); }
@@ -70,7 +71,7 @@ export class Game {
   // hold: Taste oder Steuerkreuz wird gehalten. Ohne hold ist es ein Wisch, die Figur läuft von selbst weiter.
   steer(id, dir, hold = false) {
     const p = this.player(id);
-    if (!p?.alive || !Object.hasOwn(DIRS, dir)) return;
+    if (!p?.alive || typeof dir !== 'string' || !Object.hasOwn(DIRS, dir)) return;
     p.want = dir; p.wantT = RULES.wishTime; p.hold = hold ? dir : null;
   }
   halt(id) { const p = this.player(id); if (p) { p.want = null; p.cur = null; p.hold = null; } }
@@ -141,7 +142,10 @@ export class Game {
     const heading = Object.keys(DIRS).find(d => DIRS[d][0] === p.to[0] - p.from[0] && DIRS[d][1] === p.to[1] - p.from[1]);
     if (p.want === heading) { p.cur = heading; p.want = null; return; }
     const back = () => { [p.from, p.to] = [p.to, p.from]; };
-    if (p.want === OPPOSITE[heading]) { back(); p.cur = p.face = p.want; p.want = null; return; }
+    if (p.want === OPPOSITE[heading]) {
+      if (!this.standsOn(p, p.from) && !this.open(...p.from)) { p.want = null; return; } // dort steht inzwischen ein Fass
+      back(); p.cur = p.face = p.want; p.want = null; return;
+    }
     const gone = Math.abs(p.x - p.from[0]) + Math.abs(p.y - p.from[1]);
     if (gone < 0.4 && this.free(...p.from, p.want) && !this.free(...p.to, p.want)) back();
   }

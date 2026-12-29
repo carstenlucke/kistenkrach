@@ -53,6 +53,18 @@ test('Nur so viele Fässer wie erlaubt', () => {
   const g = make(); assert.equal(g.dropBomb('a'), true); assert.equal(g.dropBomb('a'), false);
   Object.assign(g.player('a'), { x: 2 }); assert.equal(g.dropBomb('a'), false);
 });
+test('Kaputte Richtungen werden ignoriert', () => {
+  const g = make(); for (const d of [{ toString: 1 }, ['r'], null, 5, '__proto__', 'x']) g.steer('a', d, true);
+  run(g, 0.5); assert.equal(g.player('a').x, 0);
+});
+test('Kein Zurück auf ein verlassenes Fass, davor schon', () => {
+  for (const hold of [true, false]) {
+    let g = make(); g.dropBomb('a'); g.steer('a', 'r', hold); while (g.player('a').x < 0.6) g.step(1 / 30);
+    g.steer('a', 'l', hold); for (let i = 0; i < 30; i++) { g.step(1 / 30); assert.ok(g.player('a').x >= 0.6, 'läuft auf das Fass'); }
+    g = make(); g.dropBomb('a'); g.steer('a', 'r', hold); g.step(1 / 30); g.step(1 / 30); assert.ok(g.player('a').x < 0.4);
+    g.steer('a', 'l', hold); run(g, 0.5); assert.equal(g.player('a').x, 0);
+  }
+});
 test('Hochwasser beendet jede Runde', () => {
   const g = make({ roundTime: 1 }); run(g, 60); assert.equal(g.over, true);
 });

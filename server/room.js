@@ -2,8 +2,8 @@
 import { AVATARS, LEVELS, LEVEL_MIX, DIFFICULTIES, MAX_PLAYERS } from '../public/js/shared.js';
 import { Game } from './game.js';
 
-const COUNTDOWN = 3.2, ROUND_PAUSE = 4.5, GONE_AFTER = 20, RESUME = 2.2, STEP = 1 / 30;
-const clean = (s, fallback) => String(s ?? '').replace(/[\p{C}<>]/gu, '').trim().slice(0, 12) || fallback;
+const COUNTDOWN = 3.2, ROUND_PAUSE = 4.5, GONE_AFTER = 20, SOLO_GONE_AFTER = 15 * 60, RESUME = 2.2, STEP = 1 / 30;
+const clean = (s, fallback) => (typeof s === 'string' ? s : '').replace(/[\p{C}<>]/gu, '').trim().slice(0, 12) || fallback;
 
 export class Room {
   constructor(id, { solo = false, roundTime } = {}) {
@@ -38,14 +38,24 @@ export class Room {
     const m = this.members.get(client.id);
     if (!m) return false;
     m.ws = client.ws; m.goneAt = 0;
+    this.game?.halt(m.id); // die alte Verbindung kann ohne lost() ersetzt worden sein
     this.sync(m); this.lobby();
     return true;
   }
-  lost(id) { const m = this.members.get(id); if (m) { m.ws = null; m.goneAt = Date.now(); this.lobby(); } }
+  lost(id) {
+    const m = this.members.get(id);
+    if (!m) return;
+    m.ws = null; m.goneAt = Date.now();
+    this.game?.halt(id);
+    if (this.solo) this.pause(true, m.name);
+    this.lobby();
+  }
   leave(id) {
     if (!this.members.delete(id)) return;
     const s = this.slots.find(s => s.id === id);
     if (s && this.phase !== 'lobby') { s.left = true; this.game?.kill(id, null, 'left'); }
+    // Ohne Mitspieler ist die Partie vorbei. Reine Computerpartien, die ein Zuschauer gestartet hat, laufen weiter.
+    if (s && this.phase !== 'lobby' && !this.slots.some(s => !s.bot && !s.left)) { this.toLobby(); return; }
     if (this.phase === 'lobby') this.promote();
     this.lobby();
   }
@@ -104,7 +114,8 @@ export class Room {
   slotList() { return this.slots.map(({ id, name, avatar, bot, score, left }) => ({ id, name, avatar, bot: !!bot, score, left: !!left })); }
 
   tick(dt) {
-    for (const m of this.active) if (!m.ws && Date.now() - m.goneAt > GONE_AFTER * 1000) this.leave(m.id);
+    const wait = (this.solo ? SOLO_GONE_AFTER : GONE_AFTER) * 1000;
+    for (const m of this.active) if (!m.ws && Date.now() - m.goneAt > wait) this.leave(m.id);
     if (this.phase === 'lobby' || this.paused) return;
     if (this.resumeT > 0) this.resumeT -= dt;
     else if (this.phase === 'count') {
@@ -125,16 +136,16 @@ export class Room {
     this.result = { k: 'result', winner: s ? s.id : null, final: done, slots: this.slotList() };
     this.send(this.result);
   }
-  toLobby() { this.phase = 'lobby'; this.game = null; this.slots = []; this.result = null; this.promote(); this.lobby(); }
+  toLobby() { this.phase = 'lobby'; this.game = null; this.slots = []; this.result = null; this.paused = false; this.promote(); this.lobby(); }
 
   // ---------- Senden
-  broadcastState() {
-    if (!this.game) return;
+  broadcastState() { if (this.game) this.send(this.stateMsg(this.game.events.splice(0))); }
+  stateMsg(ev) {
     const s = this.game.snapshot();
-    s.k = 's'; s.t = Date.now(); s.ph = this.phase; s.ev = this.game.events.splice(0);
+    s.k = 's'; s.t = Date.now(); s.ph = this.phase; s.ev = ev;
     if (this.phase === 'count') s.cd = Math.ceil(this.t - 0.2);
     if (this.phase === 'play' && this.resumeT > 0) { s.ph = 'count'; s.cd = Math.ceil(this.resumeT - 0.2); }
-    this.send(s);
+    return s;
   }
   lobbyMsg() {
     const host = this.host;
@@ -142,7 +153,14 @@ export class Room {
       members: this.active.map(m => ({ id: m.id, name: m.name, avatar: m.avatar, watch: m.watch, online: !!m.ws })) };
   }
   lobby() { this.send(this.lobbyMsg()); }
-  sync(m) { this.tell(m, this.lobbyMsg()); if (this.phase !== 'lobby') { this.tell(m, this.startMsg()); if (this.result) this.tell(m, this.result); if (this.paused) this.tell(m, { k: 'pause', on: true, by: this.pausedBy }); } }
+  sync(m) {
+    this.tell(m, this.lobbyMsg());
+    if (this.phase === 'lobby') return;
+    this.tell(m, this.startMsg());
+    if (this.result) this.tell(m, { ...this.result, slots: this.slotList() });
+    // In der Pause kommen keine Spielzustände, deshalb hier einmal den aktuellen mitgeben.
+    if (this.paused) { this.tell(m, { k: 'pause', on: true, by: this.pausedBy }); this.tell(m, this.stateMsg([])); }
+  }
   tell(m, msg) { if (m?.ws?.readyState === 1) m.ws.send(JSON.stringify(msg)); }
   send(msg) { const text = JSON.stringify(msg); for (const m of this.members.values()) if (m.ws?.readyState === 1) m.ws.send(text); }
 }
