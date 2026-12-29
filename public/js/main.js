@@ -19,27 +19,35 @@ const renderer = new Renderer($('canvas'), $('stage'));
 document.querySelectorAll('[data-icon]').forEach(i => { i.src = spriteUrl(i.dataset.icon); });
 
 // ---------- Verbindung
-let ws, retry = 0, lastMsg = 0;
-const send = m => { if (ws?.readyState === 1) ws.send(JSON.stringify(m)); };
+const SILENCE = 8000, WAKE = 3000; // der Server meldet sich mindestens alle 2 Sekunden
+let ws, retry = 0, lastMsg = 0, connected = false;
+const send = m => { if ((connected || m.k === 'hello') && ws?.readyState === 1) ws.send(JSON.stringify(m)); };
 function connect() {
-  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
-  const mine = ws;
+  const mine = ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`);
+  lastMsg = Date.now();
   ws.onopen = () => send({ k: 'hello', token: store.get('token', null, sessionStorage) });
-  ws.onmessage = e => { if (mine !== ws) return; retry = 0; const m = JSON.parse(e.data); on[m.k]?.(m); };
+  ws.onmessage = e => { if (mine !== ws) return; retry = 0; lastMsg = Date.now(); const m = JSON.parse(e.data); on[m.k]?.(m); };
   ws.onclose = e => {
     if (mine !== ws) return;
-    if (e.code === 4000) { toast('Du spielst jetzt in einem anderen Fenster weiter.', 60000); return; }
-    $('offline').hidden = false;
-    setTimeout(connect, Math.min(3000, 400 * ++retry));
+    if (e.code === 4000) { disconnected(); toast('Du spielst jetzt in einem anderen Fenster weiter.', 60000); return; }
+    reconnect();
   };
 }
+function disconnected() { ws = null; input.stop(); connected = false; }
+function reconnect() {
+  disconnected();
+  $('offline').hidden = false;
+  setTimeout(connect, Math.min(3000, 400 * ++retry));
+}
+// Verschwindet der Laptop ohne Abschied aus dem WLAN, kommt kein onclose. Dann hilft nur die Stille.
+setInterval(() => { if (!ws || document.hidden || Date.now() - lastMsg < SILENCE) return; const old = ws; reconnect(); old.close(); }, 1000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { if (view.solo && playing()) send({ k: 'pause', on: true }); }
-  else if (ws?.readyState > 1) { retry = 0; }
+  else { retry = 0; lastMsg = Math.max(lastMsg, Date.now() - SILENCE + WAKE); } // wartende Nachrichten erst ankommen lassen
 });
 
 const on = {
-  welcome(m) { view.me = m.id; store.set('token', m.token, sessionStorage); $('offline').hidden = true; },
+  welcome(m) { connected = true; view.me = m.id; store.set('token', m.token, sessionStorage); $('offline').hidden = true; },
   home() { setPaused(false); view.lobby = view.match = null; view.solo = false; $('result').hidden = true; show('home'); },
   lobby(m) {
     view.lobby = m; view.solo = m.solo;
@@ -51,7 +59,7 @@ const on = {
   start(m) {
     view.match = m; view.state = null; view.count = null; setPaused(false); document.activeElement?.blur();
     $('result').hidden = true; banner('');
-    $('game').classList.toggle('watch', !m.slots.some(s => s.id === view.me));
+    $('game').classList.toggle('watch', !seated());
     drawScores(m.slots); show('game');
     renderer.setMatch(m.level, m.slots, view.me);
     toastOnce(m);
@@ -59,8 +67,9 @@ const on = {
   },
   s(m) { if (view.match) { renderer.push(m); hud(m); m.ev.forEach(sound); } },
   result(m) {
+    input.dropSwipes();
     view.match.slots = m.slots; drawScores(m.slots); view.result = m;
-    const w = m.slots.find(s => s.id === m.winner), playingToo = m.slots.some(s => s.id === view.me);
+    const w = m.slots.find(s => s.id === m.winner), playingToo = seated();
     $('rTitle').textContent = !w ? 'Unentschieden!' : m.final ? `${w.name} holt den Pokal!` : `${w.name} gewinnt die Runde`;
     $('rImg').hidden = !w; if (w) $('rImg').src = spriteUrl(w.avatar);
     $('rList').replaceChildren(...[...m.slots].sort((a, b) => b.score - a.score).map(scoreRow));
@@ -74,18 +83,20 @@ const on = {
 };
 const isHost = () => view.lobby?.host === view.me;
 const playing = () => view.screen === 'game' && view.match;
-const active = () => playing() && $('settings').hidden && $('paused').hidden;
-const steering = () => active() && $('result').hidden && view.match.slots.some(s => s.id === view.me);
+// Wer ausgeschieden und neu beigetreten ist, steht noch mit left in der Liste und schaut bis zum Ende zu.
+const seated = () => !!view.match?.slots.some(s => s.id === view.me && !s.left);
+const active = () => connected && playing() && $('settings').hidden && $('paused').hidden;
+const steering = () => active() && $('result').hidden && seated();
 
 // ---------- Bildschirme
 function show(name) {
   if (view.screen !== name) { view.screen = name; for (const s of ['home', 'lobby', 'game']) $(s).hidden = s !== name; if (name === 'home') drawHome(); }
-  $('pause').hidden = name !== 'game' || !view.match?.slots.some(s => s.id === view.me);
+  $('pause').hidden = name !== 'game' || !seated();
   audio.music(name === 'game' ? 'spiel' : 'menue');
 }
 let toastT;
 function toast(text, ms = 3200) { $('toast').textContent = text; $('toast').classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('on'), ms); }
-function toastOnce(m) { if (m.round === 1 && !m.slots.some(s => s.id === view.me)) toast(view.watchOnly ? 'Du schaust zu.' : 'Du schaust zu. In der nächsten Partie bist du dabei, wenn ein Platz frei ist.'); $('tip').classList.toggle('off', !KEYBOARD && m.round > 1); }
+function toastOnce(m) { if ((m.round === 1 || view.fresh) && !seated()) toast(view.watchOnly ? 'Du schaust zu.' : 'Du schaust zu. In der nächsten Partie bist du dabei, wenn ein Platz frei ist.'); view.fresh = false; $('tip').classList.toggle('off', !KEYBOARD && m.round > 1); }
 
 function avatarGrid(box, current, taken, pick) {
   box.replaceChildren(...AVATARS.map(a => {
@@ -98,7 +109,7 @@ function drawHome() { $('name').value = profile.name; avatarGrid($('homeAvatars'
 function saveName() { profile.name = $('name').value.trim(); store.set('profil', profile); }
 $('name').addEventListener('input', saveName);
 $('name').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
-const join = extra => { view.watchOnly = !!extra.watch; saveName(); audio.sfx('tap'); send({ k: 'join', ...profile, ...extra }); };
+const join = extra => { view.watchOnly = !!extra.watch; view.fresh = true; saveName(); audio.sfx('tap'); send({ k: 'join', ...profile, ...extra }); };
 $('goTogether').onclick = () => join({});
 $('goSolo').onclick = () => join({ solo: true });
 $('goWatch').onclick = () => join({ watch: true });
@@ -192,10 +203,13 @@ const input = bindInput({
 function setPaused(on, by) {
   view.paused = on;
   $('pausedBy').textContent = on && !view.solo ? `${by} hat angehalten.` : '';
+  $('resume').hidden = !seated();
+  $('resumeWait').textContent = seated() ? '' : 'Gleich geht es weiter …';
   $('paused').hidden = !on;
+  if (on) input.dropSwipes();
   document.activeElement?.blur();
 }
-const pauseGame = on => { if (playing()) send({ k: 'pause', on }); };
+const pauseGame = on => { if (connected && playing()) send({ k: 'pause', on }); };
 $('pause').onclick = () => pauseGame(true);
 $('resume').onclick = () => pauseGame(false);
 
@@ -218,7 +232,7 @@ for (const [id, key] of Object.entries(FIELDS)) {
 }
 $('vibRow').hidden = !navigator.vibrate;
 $('setFull').hidden = !document.documentElement.requestFullscreen;
-function openSettings() { $('setLeave').hidden = view.screen === 'home'; $('settings').hidden = false; view.autoPause = view.solo && playing() && !view.paused; if (view.autoPause) pauseGame(true); }
+function openSettings() { input.stop(); $('setLeave').hidden = view.screen === 'home'; $('settings').hidden = false; view.autoPause = view.solo && playing() && !view.paused; if (view.autoPause) pauseGame(true); }
 function closeSettings() { $('settings').hidden = true; document.activeElement?.blur(); if (view.autoPause) pauseGame(false); view.autoPause = false; }
 $('gear').onclick = openSettings;
 $('setClose').onclick = closeSettings;
@@ -229,6 +243,7 @@ addEventListener('keydown', e => {
   else if (playing() && $('settings').hidden && (e.key === 'Escape' || e.code === 'KeyP')) pauseGame(!view.paused);
 });
 $('setLeave').onclick = () => { closeSettings(); send({ k: 'leave' }); };
+for (const id of ['rLeave', 'pLeave']) $(id).onclick = () => send({ k: 'leave' });
 $('setFull').onclick = () => { (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}); };
 applyOptions();
 for (const ev of ['pointerup', 'touchend', 'click', 'keydown']) addEventListener(ev, audio.unlock, { capture: true, passive: true });

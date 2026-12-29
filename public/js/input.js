@@ -8,8 +8,8 @@ export function bindInput({ area, pad, bombButton, active, enabled, swipeMode, d
   const held = [];
   let sent = null;
   const update = () => {
-    const d = held.at(-1) ?? null;
-    if (d === sent || !enabled()) return;
+    const d = enabled() ? held.at(-1) ?? null : null; // gesperrt heißt stehen bleiben
+    if (d === sent) return;
     sent = d;
     if (d) hold(d); else halt();
   };
@@ -48,7 +48,7 @@ export function bindInput({ area, pad, bombButton, active, enabled, swipeMode, d
   });
   addEventListener('pointermove', e => {
     const f = fingers.get(e.pointerId);
-    if (!f) return;
+    if (!f || !enabled()) return;
     const dx = e.clientX - f.x, dy = e.clientY - f.y;
     if (Math.max(Math.abs(dx), Math.abs(dy)) < MIN) return;
     const d = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'r' : 'l') : dy > 0 ? 'd' : 'u';
@@ -74,15 +74,21 @@ export function bindInput({ area, pad, bombButton, active, enabled, swipeMode, d
   const KEYS = { ArrowLeft: 'l', ArrowRight: 'r', ArrowUp: 'u', ArrowDown: 'd', KeyA: 'l', KeyD: 'r', KeyW: 'u', KeyS: 'd' };
   addEventListener('keydown', e => {
     if (!active() || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); if (!e.repeat && enabled()) bomb(); return; }
+    if (e.code === 'Space' || e.code === 'Enter') {
+      // Knöpfe auf dem Ergebnis, Zahnrad und Pause bleiben mit der Tastatur bedienbar.
+      if (!enabled() || e.target.closest?.('#gear, #pause')) return;
+      e.preventDefault(); if (!e.repeat) bomb(); return;
+    }
     const d = KEYS[e.code];
     if (d) { e.preventDefault(); press(d); }
   });
   addEventListener('keyup', e => { const d = KEYS[e.code]; if (d) release(d); });
-  const clear = () => { held.length = 0; fingers.clear(); thumb = null; padDir = null; pad.dataset.on = ''; update(); };
-  addEventListener('blur', clear);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
+  // Alles loslassen und sicher anhalten, auch nach einem Wisch.
+  const stop = () => { held.length = 0; fingers.clear(); thumb = null; padDir = null; pad.dataset.on = ''; sent = null; halt(); };
+  addEventListener('blur', stop);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
 
   // Beim Rundenstart und nach einer Pause: noch gedrückte Richtung erneut melden.
-  return { resend() { sent = null; update(); } };
+  // In der Pause enden nur angefangene Wische, Gehaltenes zählt danach weiter.
+  return { stop, dropSwipes() { fingers.clear(); }, resend() { sent = null; update(); } };
 }
