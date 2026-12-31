@@ -20,6 +20,7 @@ Anderer Port: `PORT=8080 npm start`
 | Fass legen | roter Knopf | Leertaste |
 | Pause | Pause-Knopf oben rechts | P oder Esc |
 
+Steuerkreuz lieber rechts? Zahnrad > „Steuerkreuz“ > „Rechts“. Der Fass-Knopf liegt immer auf der anderen Seite.
 Wer lieber wischt: Zahnrad > „Wischen statt Steuerkreuz“. Dann läuft die Figur von selbst weiter, kurzes Antippen hält sie an.
 Jeder Mitspieler kann pausieren und fortsetzen, danach zählt es kurz herunter.
 

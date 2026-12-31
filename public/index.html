@@ -74,6 +74,7 @@
 
 <div id="settings" class="overlay" hidden><div class="card" role="dialog" aria-modal="true" aria-labelledby="setTitle">
   <h2 id="setTitle">Einstellungen</h2>
+  <div class="row"><span id="sideLabel"></span><div class="seg" id="side" role="group" aria-labelledby="sideLabel"><button type="button" data-side="l">Links</button><button type="button" data-side="r">Rechts</button></div></div>
   <div class="row"><label for="oMusic">Musik</label><input type="checkbox" id="oMusic" class="switch"></div>
   <div class="row"><label for="oMusicVol">Lautstärke Musik</label><input type="range" id="oMusicVol" min="0" max="100"></div>
   <div class="row"><label for="oSfx">Bomben und Geräusche</label><input type="checkbox" id="oSfx" class="switch"></div>
@@ -81,7 +82,6 @@
   <div class="row" id="vibRow"><label for="oVib">Vibration</label><input type="checkbox" id="oVib" class="switch"></div>
   <div class="row"><label for="oSwipe">Wischen statt Steuerkreuz</label><input type="checkbox" id="oSwipe" class="switch"></div>
   <div class="row" id="holdRow"><label for="oHold">Wischen: beim Loslassen stehen bleiben</label><input type="checkbox" id="oHold" class="switch"></div>
-  <div class="row"><label for="oLeft">Seiten tauschen (für Linkshänder)</label><input type="checkbox" id="oLeft" class="switch"></div>
   <button id="setClose" class="big gold" type="button">Fertig</button>
   <button id="setFull" class="link" type="button">Vollbild an/aus</button>
   <button id="setLeave" class="link" type="button">Spiel verlassen</button>
