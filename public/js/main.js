@@ -215,21 +215,27 @@ $('resume').onclick = () => pauseGame(false);
 
 // ---------- Einstellungen
 const KEYBOARD = matchMedia('(hover: hover) and (pointer: fine)').matches;
+// opts.left (für Linkshänder): Fass-Knopf links, Steuerkreuz rechts
+const leftFor = side => (side === 'l') === opts.swipe;
 function applyOptions() {
   audio.setOptions({ music: opts.music, musicVol: opts.musicVol / 100, sfx: opts.sfx, sfxVol: opts.sfxVol / 100 });
   document.body.classList.toggle('left', opts.left);
   document.body.classList.toggle('swipe', opts.swipe);
   $('holdRow').hidden = !opts.swipe;
+  // Beim Wischen gibt es kein Steuerkreuz, dann zählt die Seite des Fass-Knopfs.
+  $('sideLabel').textContent = opts.swipe ? 'Fass-Knopf' : 'Steuerkreuz';
+  for (const b of $('side').children) b.setAttribute('aria-pressed', opts.left === leftFor(b.dataset.side));
   $('tip').textContent = KEYBOARD ? 'Pfeiltasten: laufen. Leertaste: Fass. P: Pause.' : opts.swipe ? 'Wische irgendwo: Deine Figur läuft los. Antippen: stehen bleiben.' : 'Drücken: laufen. Loslassen: stehen bleiben.';
   store.set('einstellungen', opts);
 }
-const FIELDS = { oMusic: 'music', oMusicVol: 'musicVol', oSfx: 'sfx', oSfxVol: 'sfxVol', oVib: 'vib', oSwipe: 'swipe', oHold: 'hold', oLeft: 'left' };
+const FIELDS = { oMusic: 'music', oMusicVol: 'musicVol', oSfx: 'sfx', oSfxVol: 'sfxVol', oVib: 'vib', oSwipe: 'swipe', oHold: 'hold' };
 for (const [id, key] of Object.entries(FIELDS)) {
   const f = $(id), check = f.type === 'checkbox';
   if (check) f.checked = opts[key]; else f.value = opts[key];
   f.addEventListener('input', () => { opts[key] = check ? f.checked : Number(f.value); applyOptions(); });
   if (key === 'sfxVol' || key === 'sfx') f.addEventListener('change', () => audio.sfx('boom', 0));
 }
+for (const b of $('side').children) b.onclick = () => { audio.sfx('tap'); opts.left = leftFor(b.dataset.side); applyOptions(); };
 $('vibRow').hidden = !navigator.vibrate;
 $('setFull').hidden = !document.documentElement.requestFullscreen;
 function openSettings() { input.stop(); $('setLeave').hidden = view.screen === 'home'; $('settings').hidden = false; view.autoPause = view.solo && playing() && !view.paused; if (view.autoPause) pauseGame(true); }

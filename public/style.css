@@ -109,7 +109,9 @@ body.left #game #scores { padding-top: 52px; } body.left #game #stats { padding-
   #bomb { width: 138px; height: 138px; justify-self: end; margin: 0 8px 14px; } body.left #bomb { justify-self: start; }
   #tip { align-self: start; text-align: center; }
 }
-@media (orientation: landscape) and (max-height: 360px) { #bomb { width: 104px; height: 104px; justify-self: center; } #bomb img { width: 52px; } .score { height: 30px; } h1 { font-size: 34px; } }
+/* Kreuz rechts: Punkteliste enger, sonst schiebt sie das Kreuz unten aus dem Bild */
+@media (orientation: landscape) and (max-height: 400px) { body.left #game #scores { gap: 4px; } }
+@media (orientation: landscape) and (max-height: 360px) { body.left #game #scores { gap: 2px; padding-top: 50px; } #bomb { width: 104px; height: 104px; justify-self: center; } #bomb img { width: 52px; } .score { height: 30px; } h1 { font-size: 34px; } }
 @media (orientation: landscape) and (max-height: 560px) { #game #tip { grid-area: stage; z-index: 1; place-self: end center; margin-bottom: 14px; padding: 6px 14px; border-radius: 10px; background: var(--deep); color: var(--ink); pointer-events: none; } }
 @media (orientation: landscape) and (max-width: 780px) {
   .menu { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 16px; padding-right: calc(var(--r) + 48px); }
